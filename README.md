@@ -1,102 +1,193 @@
-# Lyftr AI - Backend Assignment
+# Lyftr AI – Backend Assignment  
+### Containerized Webhook API
 
-A production-ready FastAPI service that ingests WhatsApp-like messages via a webhook, validates HMAC signatures, handles idempotency using SQLite, and provides analytics endpoints.
+---
 
+## 📌 Overview
+This project implements a **production-style backend service** using **FastAPI** to ingest WhatsApp-like webhook messages with:
 
-## Setup Used
-- **IDE:** VS Code
-- **Tech Stack:** Python 3.11, FastAPI, SQLAlchemy (Async), SQLite, Docker
-- **AI Tools:** Used coding assistants (ChatGPT/Gemini) for boilerplate code generation (Pydantic models) and debugging Docker configuration.
+- HMAC-based signature verification  
+- Exactly-once (idempotent) message ingestion  
+- Pagination and filtering APIs  
+- Basic analytics and metrics  
+- Health checks and structured logging  
 
+The application is fully **containerized using Docker Compose** and uses **SQLite** for persistence.
 
-## How to Run
+---
 
-### Prerequisites
-- Docker & Docker Compose installed.
+## 🛠 Tech Stack
+- **Language:** Python 3.11  
+- **Framework:** FastAPI  
+- **Database:** SQLite  
+- **ORM:** SQLAlchemy (Async)  
+- **Containerization:** Docker & Docker Compose  
 
-### Commands
+---
 
-1. **Start the application:**
-   ```bash
-   make up
-   # OR
-   docker compose up -d --build
-   ```
+## ✅ Features Implemented
+- `POST /webhook` with HMAC-SHA256 signature validation  
+- Idempotent message ingestion (unique `message_id`)  
+- `GET /messages` with pagination & filters  
+- `GET /stats` for message analytics  
+- Health probes: `/health/live`, `/health/ready`  
+- Prometheus-style `/metrics` endpoint  
+- Structured JSON logging (one log per request)  
+- Environment-based configuration (12-factor style)  
 
-The API will be available at http://localhost:8000.
+---
 
-2. **Check Logs:**
-```bash
-   make logs
-```
+## 🔐 Environment Variables
 
-3. **Stop the application:**
-```bash
-  make down
-```
- 
+| Variable | Description |
+|--------|------------|
+| `WEBHOOK_SECRET` | Secret key for validating webhook signatures |
+| `DATABASE_URL` | SQLite database connection URL |
+| `LOG_LEVEL` | Logging level (default: INFO) |
 
- ## Environment Variables
+Example:
+```env
+WEBHOOK_SECRET=mysecretkey123
+DATABASE_URL=sqlite+aiosqlite:////data/app.db
+LOG_LEVEL=INFO
 
-The service is configured entirely via environment variables:  
-- DATABASE_URL: SQLite database connection string    
-   Example: sqlite:////data/app.db  
-- WEBHOOK_SECRET: Secret used to validate HMAC signatures (required)  
-- LOG_LEVEL: Logging level (INFO or DEBUG)
+📂 Project Structure
 
+.
+├── app/
+│   ├── main.py        # FastAPI app & routes
+│   ├── config.py      # Environment configuration
+│   ├── models.py      # Pydantic validation models
+│   └── storage.py     # Database models & async session
+├── data/              # SQLite DB (Docker volume)
+├── Dockerfile
+├── docker-compose.yml
+├── Makefile
+├── requirements.txt
+├── tester.py          # Helper to generate HMAC signatures
+└── README.md
 
-## Health Checks
+▶️ How to Run (Docker)
 
-The service exposes standard Kubernetes-style health probes:
+1️⃣ Build & Start the Application
 
-- GET /health/live  
-  Returns 200 if the application process is running.
+docker compose up --build
 
-- GET /health/ready  
-  Returns 200 only if the database is reachable and WEBHOOK_SECRET is set.
-  Otherwise returns 503.
+The API will be available at:
 
+[text](http://localhost:8000)
 
-### Design Decisions
+2️⃣ Health Checks
 
-1. **HMAC Signature Verification**
-- The signature is verified in the POST /webhook endpoint using hmac.compare_digest to prevent timing attacks.
-Important: The signature is computed over the exact raw request body bytes before JSON parsing to ensure accuracy.
-If the signature header is missing or invalid, the request is rejected with 401 Unauthorized before processing.
+GET /health/live
+GET /health/ready
 
-2. **Idempotency & Persistence**
-- Idempotency is enforced at the Database level:
-The message_id is defined as the PRIMARY KEY.
-If a duplicate message arrives (same ID), the database throws an IntegrityError.
-The application catches this error, logs it as a duplicate event, and returns 200 OK as required by the specification.
+Both endpoints should return 200 OK when the service is healthy.
 
-3. **Data Validation**
-- Strict validation rules are applied using Pydantic:
-Timestamps: Must be valid ISO-8601 strings (e.g., 2025-01-15T10:00:00Z).
-Phone Numbers: Must follow E.164 format (start with + followed by digits).
-Environment Variables: The application will fail to start if WEBHOOK_SECRET is missing.
+📩 Webhook API
 
-4. **Pagination & Filtering**
-- The /messages endpoint supports:
-limit (max 100) & offset for pagination.
-Filters: from (exact match), since (timestamp), and q (text search).
+POST /webhook
 
-5. **Stats & Metrics**
-- /stats: Uses efficient SQL aggregation (COUNT, COUNT DISTINCT) to compute:
-  total messages, unique senders, top senders, and min/max timestamps.
+Ingests inbound messages exactly once.
 
-- /metrics: Exposes Prometheus-style metrics, including:
-  - http_requests_total{path, status}
-  - webhook_requests_total{result}
-  - request latency buckets (milliseconds)
+Headers
+Content-Type: application/json
+X-Signature: <HMAC-SHA256 of raw request body>
 
+Sample Payload
 
+{
+  "message_id": "m1",
+  "from": "+919876543210",
+  "to": "+14155550100",
+  "ts": "2025-01-15T10:00:00Z",
+  "text": "Hello"
+}
 
-### Project Structure
-app/: Contains all application code.
-   1. main.py: Entry point, routes, and middleware.  
-   2. models.py: Pydantic schemas and validation logic.  
-   3. storage.py: Database connection and SQLAlchemy models.  
-   4. config.py: Environment variable management.  
-   Dockerfile: Multi-stage build to keep the runtime image size small.  
-   docker-compose.yml: Orchestrates the API service and persists data via Docker volumes.
+Behavior
+
+❌ Invalid signature → 401
+
+❌ Invalid payload → 422
+
+✅ First valid request → 200
+
+🔁 Duplicate message_id → 200 (idempotent)
+
+📜 Messages API
+GET /messages
+
+Supports pagination and filters.
+
+Query Parameters
+
+limit (default: 50, max: 100)
+
+offset (default: 0)
+
+from
+
+since
+
+q (free-text search)
+
+Response
+
+{
+  "data": [],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
+
+📊 Stats API
+
+GET /stats
+
+Provides message-level analytics.
+
+{
+  "total_messages": 1,
+  "senders_count": 1,
+  "messages_per_sender": [
+    { "from": "+919876543210", "count": 1 }
+  ],
+  "first_message_ts": "2025-01
+  -15T10:00:00Z",
+  "last_message_ts": "2025-01-15T10:00:00Z"
+}
+
+📈 Metrics
+
+GET /metrics
+
+Exposes Prometheus-style metrics including:
+
+http_requests_total
+
+webhook_requests_total
+
+request_latency_ms_bucket
+
+🧠 Design Decisions
+
+Idempotency: Enforced using SQLite primary key on message_id
+
+Signature Validation: Uses raw request body bytes to match evaluator script
+
+Async SQLAlchemy: Clean and scalable DB interaction
+
+Structured Logging: JSON logs for observability
+
+Dockerized Setup: Ensures reproducible evaluation environment
+
+🧪 Setup Used
+
+Visual Studio Code
+
+Docker Desktop
+
+ChatGPT (for guidance and validation)
+
+👤 Author
+Ekansh Narayan Mishra
